@@ -23,6 +23,38 @@ function normalizeFabrication(text: string): string {
   return normalizeArabic(text, { stripHamza: true });
 }
 
+/**
+ * The common spelling writes some superscript alefs of the Uthmani text as
+ * alef (ٱلسَّمَٰوَٰتِ → السماوات) and leaves others out (ٱلرَّحۡمَٰنِ → الرحمن,
+ * ذَٰلِكَ → ذلك). Each word of a verse is therefore accepted in two forms: with
+ * its superscript alefs read as alef, and without them. Any other alef must
+ * match, so قل still does not match قَالَ.
+ */
+interface DaggerAlefForms {
+  full: string[];
+  bare: string[];
+}
+
+function daggerAlefForms(text: string): DaggerAlefForms {
+  return {
+    full: normalizeFabrication(text).split(' '),
+    bare: normalizeFabrication(text.replace(/\u0670/g, '')).split(' '),
+  };
+}
+
+function matchesDaggerAlefForms(inputKey: string, forms: DaggerAlefForms): boolean {
+  const words = inputKey.split(' ');
+  if (words.length !== forms.full.length || words.length !== forms.bare.length) {
+    return false;
+  }
+  return words.every((w, i) => w === forms.full[i] || w === forms.bare[i]);
+}
+
+/** Lookup key with every alef removed: a superset of both forms above. */
+function alefSkeleton(key: string): string {
+  return key.replace(/\u0627/g, '');
+}
+
 // Import bundled data
 import versesData from '../data/quran-verses.min.json';
 import surahsData from '../data/quran-surahs.min.json';
@@ -63,6 +95,8 @@ export class QuranValidator {
 
   // Pre-computed normalized data for faster lookups
   private normalizedVerseMap: Map<string, QuranVerse[]>;
+  private skeletonVerseMap: Map<string, QuranVerse[]>;
+  private daggerAlefFormsById: Map<number, DaggerAlefForms>;
   private verseById: Map<number, QuranVerse>;
   private verseBySurahAyah: Map<string, QuranVerse>;
   private exactVerseMap: Map<string, QuranVerse>;
@@ -82,6 +116,8 @@ export class QuranValidator {
     this.verseBySurahAyah = new Map();
     this.exactVerseMap = new Map();
     this.normalizedVerseMap = new Map();
+    this.skeletonVerseMap = new Map();
+    this.daggerAlefFormsById = new Map();
 
     const corpusTexts: string[] = [];
 
@@ -94,6 +130,13 @@ export class QuranValidator {
       const existing = this.normalizedVerseMap.get(normalized) || [];
       existing.push(verse);
       this.normalizedVerseMap.set(normalized, existing);
+
+      const forms = daggerAlefForms(verse.text);
+      this.daggerAlefFormsById.set(verse.id, forms);
+      const skeleton = alefSkeleton(forms.full.join(' '));
+      const sameSkeleton = this.skeletonVerseMap.get(skeleton) || [];
+      sameSkeleton.push(verse);
+      this.skeletonVerseMap.set(skeleton, sameSkeleton);
 
       corpusTexts.push(normalized);
     }
@@ -151,6 +194,12 @@ export class QuranValidator {
       }
 
       return result;
+    }
+
+    // Step 3: Superscript alefs written or left out word by word
+    const daggerAlefMatch = this.findDaggerAlefMatch(lookupKey);
+    if (daggerAlefMatch) {
+      return this.createResult(daggerAlefMatch, 'normalized', normalizedInput);
     }
 
     // No match found
@@ -226,7 +275,10 @@ export class QuranValidator {
     // Check for normalized match (use aggressive normalization for ى/ي and hamza variations)
     const inputLookup = normalizeFabrication(trimmedText);
     const expectedLookup = normalizeFabrication(expectedText);
-    if (inputLookup === expectedLookup) {
+    if (
+      inputLookup === expectedLookup ||
+      matchesDaggerAlefForms(inputLookup, daggerAlefForms(expectedText))
+    ) {
       return {
         isValid: true,
         matchType: 'normalized',
@@ -490,6 +542,13 @@ export class QuranValidator {
   }
 
   // Private helper methods
+
+  private findDaggerAlefMatch(lookupKey: string): QuranVerse | undefined {
+    const candidates = this.skeletonVerseMap.get(alefSkeleton(lookupKey)) || [];
+    return candidates.find((verse) =>
+      matchesDaggerAlefForms(lookupKey, this.daggerAlefFormsById.get(verse.id)!)
+    );
+  }
 
   private findExactMatch(text: string): QuranVerse | undefined {
     return this.exactVerseMap.get(text);
