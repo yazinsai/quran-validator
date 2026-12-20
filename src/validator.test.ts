@@ -586,3 +586,77 @@ describe('Uthmani spacing and spelling variants', () => {
   });
 });
 
+
+describe('Hafs Uthmani encodings (KFGQPC / Tanzil)', () => {
+  const validator = new QuranValidator();
+
+  it('should strip the open tanween marks (U+08F0–U+08F2)', () => {
+    expect(normalizeArabic('شَيۡءࣲ')).toBe('شيء');
+    expect(normalizeArabic('خَيۡرࣱ')).toBe('خير');
+    expect(normalizeArabic('رَحۡمَةࣰ')).toBe('رحمة');
+  });
+
+  it('should read alef + hamza above + maddah as آ', () => {
+    // ٱلۡأٓخِرَةِ encodes آ as alef + U+0654 + U+0653
+    expect(normalizeArabic('ٱلۡأٓخِرَةِ')).toBe('الاخرة');
+    expect(normalizeArabic('ٱلۡأٓخِرَةِ', { stripHamza: true })).toBe(
+      normalizeArabic('ٱلْـَٔاخِرَةِ', { stripHamza: true })
+    );
+  });
+
+  it('should write medial ىٰ as ا and final ىٰ as ى', () => {
+    expect(normalizeArabic('ٱلتَّوۡرَىٰةَ')).toBe('التوراة');
+    expect(normalizeArabic('هُدَىٰهُمۡ')).toBe('هداهم');
+    expect(normalizeArabic('عَلَىٰ')).toBe('على');
+    expect(normalizeArabic('مُوسَىٰ')).toBe('موسى');
+  });
+
+  it('should read the small high yeh (U+06E7) as ي', () => {
+    expect(normalizeArabic('إِبۡرَٰهِـۧمَ')).toBe('إبراهيم');
+  });
+
+  it('should validate verses in Hafs encoding', () => {
+    const cases: [string, string][] = [
+      ['وَٱلَّذِينَ يُؤۡمِنُونَ بِمَآ أُنزِلَ إِلَيۡكَ وَمَآ أُنزِلَ مِن قَبۡلِكَ وَبِٱلۡأٓخِرَةِ هُمۡ يُوقِنُونَ', '2:4'],
+      ['أُوْلَٰٓئِكَ عَلَىٰ هُدࣰى مِّن رَّبِّهِمۡۖ وَأُوْلَٰٓئِكَ هُمُ ٱلۡمُفۡلِحُونَ', '2:5'],
+      ['وَمِنَ ٱلنَّاسِ مَن يَقُولُ ءَامَنَّا بِٱللَّهِ وَبِٱلۡيَوۡمِ ٱلۡأٓخِرِ وَمَا هُم بِمُؤۡمِنِينَ', '2:8'],
+    ];
+    for (const [text, ref] of cases) {
+      const result = validator.validate(text);
+      expect(result.isValid, ref).toBe(true);
+      expect(result.reference).toBe(ref);
+    }
+  });
+
+  it('should validate verses in the common (imlaei) spelling', () => {
+    const cases: [string, string][] = [
+      ['بسم الله الرحمن الرحيم', '1:1'],
+      ['ذلك الكتاب لا ريب فيه هدى للمتقين', '2:2'],
+      ['والذين يؤمنون بما أنزل إليك وما أنزل من قبلك وبالآخرة هم يوقنون', '2:4'],
+      ['نزل عليك الكتاب بالحق مصدقا لما بين يديه وأنزل التوراة والإنجيل', '3:3'],
+    ];
+    for (const [text, ref] of cases) {
+      const result = validator.validate(text);
+      expect(result.isValid, ref).toBe(true);
+      expect(result.reference).toBe(ref);
+    }
+  });
+
+  it('should still reject a fabricated verse', () => {
+    expect(validator.validate('بسم الله الرحمن الكريم').isValid).toBe(false);
+    expect(validator.validate('ذلك الكتاب لا شك فيه هدى للمتقين').isValid).toBe(false);
+  });
+
+  it('should not let a full alef be left out', () => {
+    // قَالَ has a full alef, so قل is a different word (2:30)
+    const verse = validator.getVerse(2, 30)!;
+    const altered = verse.text.replace('قَالَ', 'قُلْ');
+    expect(altered).not.toBe(verse.text);
+    expect(validator.validate(altered).isValid).toBe(false);
+  });
+
+  it('should accept the common spelling in validateAgainst()', () => {
+    expect(validator.validateAgainst('بسم الله الرحمن الرحيم', '1:1').isValid).toBe(true);
+    expect(validator.validateAgainst('بسم الله الرحمن الرحيم', '1:2').isValid).toBe(false);
+  });
+});

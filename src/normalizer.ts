@@ -6,6 +6,38 @@ export type { NormalizeOptions };
 // Bidi / zero-width control characters often present in pasted text
 const BIDI_CONTROLS = /[\u200c\u200d\u200e\u200f\u061c]/g;
 
+// Characters of the KFGQPC Hafs encoding (the text Tanzil and Quran.com
+// distribute) that the bundled QUL text writes another way.
+
+// Open fathatan, dammatan and kasratan (ࣰ ࣱ ࣲ): tanween like U+064B–U+064D.
+const OPEN_TANWEEN = /[\u08F0-\u08F2]/g;
+
+// آ written as alef + hamza above + maddah (ٱلۡأٓخِرَةِ). NFKC composes the
+// first two into أ, so the pair is matched after NFKC.
+const ALEF_HAMZA_MADDAH = /\u0623\u0653/g;
+
+// Small high yeh (ۧ) stands for a yeh of the common spelling: إِبۡرَٰهِـۧمَ.
+const SMALL_HIGH_YEH = /\u06E7/g;
+
+// ىٰ inside a word is written ا in the common spelling (ٱلتَّوۡرَىٰةَ → التوراة),
+// and ى at the end of a word (عَلَىٰ → على). Drop the ى before a medial
+// superscript alef, which becomes ا, and the superscript alef after a final ى.
+const MARKS = '\u064B-\u0655\u06D6-\u06ED';
+const MAQSURA_DAGGER_MEDIAL = new RegExp(
+  `\u0649(?=[${MARKS}]*\u0670[${MARKS}]*[\u0620-\u064A\u0671-\u06D3])`,
+  'g'
+);
+const MAQSURA_DAGGER_FINAL = /(\u0649[\u064B-\u0655]*)\u0670/g;
+
+function normalizeHafsEncoding(text: string): string {
+  return text
+    .replace(OPEN_TANWEEN, '')
+    .replace(ALEF_HAMZA_MADDAH, '\u0622')
+    .replace(SMALL_HIGH_YEH, '\u064A')
+    .replace(MAQSURA_DAGGER_MEDIAL, '')
+    .replace(MAQSURA_DAGGER_FINAL, '$1');
+}
+
 /**
  * Normalize Arabic text for comparison
  *
@@ -31,6 +63,8 @@ export function normalizeArabic(
 
   // Strip bidi and zero-width controls that affect equality but not content
   result = result.replace(BIDI_CONTROLS, '');
+
+  result = normalizeHafsEncoding(result);
 
   return normalize(result, options);
 }
