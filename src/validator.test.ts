@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { QuranValidator, createValidator } from './validator';
-import { normalizeArabic, removeDiacritics, containsArabic } from './normalizer';
+import { normalizeArabic, removeDiacritics, containsArabic, extractArabicSegments } from './normalizer';
 
 describe('QuranValidator', () => {
   const validator = new QuranValidator();
@@ -586,3 +586,15 @@ describe('Uthmani spacing and spelling variants', () => {
   });
 });
 
+
+describe('extractArabicSegments', () => {
+  it('sets endIndex to match trimmed segment without trailing whitespace', () => {
+    const text = 'Quote: بسم الله الرحمن الرحيم is Surah Al-Fatiha';
+    const segments = extractArabicSegments(text);
+    expect(segments).toHaveLength(1);
+    expect(segments[0].text).toBe('بسم الله الرحمن الرحيم');
+    expect(text.slice(segments[0].startIndex, segments[0].endIndex)).toBe(
+      segments[0].text
+    );
+  });
+});
