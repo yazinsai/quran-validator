@@ -20,7 +20,7 @@ Simple binary matching:
 - **Exact normalized match** → valid
 - **No match** → invalid
 
-No fuzzy matching, no confidence scores, no partial matching.
+No fuzzy matching, no confidence scores. `validate()` compares whole verses. `VerseFinder` also accepts part of a verse, but every word must match.
 
 ## Running Tests
 

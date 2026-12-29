@@ -151,6 +151,25 @@ const processor = new LLMProcessor({
 });
 ```
 
+## Partial Quotes and Wrong References
+
+`VerseFinder` identifies a quote by its words alone, whether it is a whole verse, part of one, or runs across several. It accepts everyday spelling, returns the Mushaf's text, and treats a claimed reference only as a hint for verses that occur more than once.
+
+```typescript
+import { VerseFinder } from 'quran-validator';
+
+const finder = new VerseFinder();
+
+finder.verifyQuote('ويقيمون الصلاة')?.matches[0].references; // every place these words occur
+finder.verifyQuote('إنا أعطيناك الكوثر', { reference: '112:1' })?.matches[0].reference; // "108:1"
+finder.verifyQuote('الذين يوقنون أنهم ملاقو ربهم'); // null: the verse says يظنون
+
+// Checks <quran> tags and ﴿﴾ in model output. Text that isn't in the Quran loses the marking.
+const { text, unverified } = finder.correctText(llmResponse);
+```
+
+A match with `settled: false` occurs in several places with different vowels. Its text is returned as given.
+
 ## Quick Validation
 
 For simple use cases:

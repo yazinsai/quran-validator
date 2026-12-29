@@ -37,6 +37,10 @@
 // Main validator
 export { QuranValidator, createValidator } from './validator';
 
+// Finds whole or partial verses by their words, and never trusts a claimed reference
+export { VerseFinder } from './finder';
+export type { VerseMatch, VerifiedQuote, VerifyOptions, CorrectedText } from './finder';
+
 // LLM Integration (recommended for processing LLM output)
 export {
   LLMProcessor,

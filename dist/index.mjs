@@ -1,9 +1,22 @@
 // src/normalizer.ts
 import { normalize } from "arabic-text-normalizer";
 var BIDI_CONTROLS = /[\u200c\u200d\u200e\u200f\u061c]/g;
+var OPEN_TANWEEN = /[\u08F0-\u08F2]/g;
+var ALEF_HAMZA_MADDAH = /\u0623\u0653/g;
+var SMALL_HIGH_YEH = /\u06E7/g;
+var MARKS = "\u064B-\u0655\u06D6-\u06ED";
+var MAQSURA_DAGGER_MEDIAL = new RegExp(
+  `\u0649(?=[${MARKS}]*\u0670[${MARKS}]*[\u0620-\u064A\u0671-\u06D3])`,
+  "g"
+);
+var MAQSURA_DAGGER_FINAL = /(\u0649[\u064B-\u0655]*)\u0670/g;
+function normalizeHafsEncoding(text) {
+  return text.replace(OPEN_TANWEEN, "").replace(ALEF_HAMZA_MADDAH, "\u0622").replace(SMALL_HIGH_YEH, "\u064A").replace(MAQSURA_DAGGER_MEDIAL, "").replace(MAQSURA_DAGGER_FINAL, "$1");
+}
 function normalizeArabic(text, options) {
   let result = text.normalize("NFKC");
   result = result.replace(BIDI_CONTROLS, "");
+  result = normalizeHafsEncoding(result);
   return normalize(result, options);
 }
 function removeDiacritics(text) {
@@ -121,6 +134,22 @@ var quran_surahs_min_default = [{ number: 1, name: "\u0627\u0644\u0641\u0627\u06
 function normalizeFabrication(text) {
   return normalizeArabic(text, { stripHamza: true });
 }
+function daggerAlefForms(text) {
+  return {
+    full: normalizeFabrication(text).split(" "),
+    bare: normalizeFabrication(text.replace(/\u0670/g, "")).split(" ")
+  };
+}
+function matchesDaggerAlefForms(inputKey, forms) {
+  const words2 = inputKey.split(" ");
+  if (words2.length !== forms.full.length || words2.length !== forms.bare.length) {
+    return false;
+  }
+  return words2.every((w, i) => w === forms.full[i] || w === forms.bare[i]);
+}
+function alefSkeleton(key) {
+  return key.replace(/\u0627/g, "");
+}
 var DEFAULT_OPTIONS = {
   maxSuggestions: 3,
   minDetectionLength: 10
@@ -131,6 +160,8 @@ var QuranValidator = class {
   options;
   // Pre-computed normalized data for faster lookups
   normalizedVerseMap;
+  skeletonVerseMap;
+  daggerAlefFormsById;
   verseById;
   verseBySurahAyah;
   exactVerseMap;
@@ -144,6 +175,8 @@ var QuranValidator = class {
     this.verseBySurahAyah = /* @__PURE__ */ new Map();
     this.exactVerseMap = /* @__PURE__ */ new Map();
     this.normalizedVerseMap = /* @__PURE__ */ new Map();
+    this.skeletonVerseMap = /* @__PURE__ */ new Map();
+    this.daggerAlefFormsById = /* @__PURE__ */ new Map();
     const corpusTexts = [];
     for (const verse of this.verses) {
       this.verseById.set(verse.id, verse);
@@ -153,6 +186,12 @@ var QuranValidator = class {
       const existing = this.normalizedVerseMap.get(normalized) || [];
       existing.push(verse);
       this.normalizedVerseMap.set(normalized, existing);
+      const forms = daggerAlefForms(verse.text);
+      this.daggerAlefFormsById.set(verse.id, forms);
+      const skeleton = alefSkeleton(forms.full.join(" "));
+      const sameSkeleton = this.skeletonVerseMap.get(skeleton) || [];
+      sameSkeleton.push(verse);
+      this.skeletonVerseMap.set(skeleton, sameSkeleton);
       corpusTexts.push(normalized);
     }
     this.normalizedCorpus = corpusTexts.join(" ");
@@ -194,6 +233,10 @@ var QuranValidator = class {
         }));
       }
       return result;
+    }
+    const daggerAlefMatch = this.findDaggerAlefMatch(lookupKey);
+    if (daggerAlefMatch) {
+      return this.createResult(daggerAlefMatch, "normalized", normalizedInput);
     }
     return this.noMatch(normalizedInput);
   }
@@ -253,7 +296,7 @@ var QuranValidator = class {
     }
     const inputLookup = normalizeFabrication(trimmedText);
     const expectedLookup = normalizeFabrication(expectedText);
-    if (inputLookup === expectedLookup) {
+    if (inputLookup === expectedLookup || matchesDaggerAlefForms(inputLookup, daggerAlefForms(expectedText))) {
       return {
         isValid: true,
         matchType: "normalized",
@@ -415,10 +458,10 @@ var QuranValidator = class {
   analyzeFabrication(text) {
     const normalizedInput = normalizeArabic(text);
     const fabricationNormalized = normalizeFabrication(text);
-    const words = normalizedInput.split(/\s+/).filter(Boolean);
+    const words2 = normalizedInput.split(/\s+/).filter(Boolean);
     const fabricationWords = fabricationNormalized.split(/\s+/).filter(Boolean);
     const results = [];
-    if (words.length === 0) {
+    if (words2.length === 0) {
       return {
         normalizedInput,
         words: [],
@@ -446,11 +489,11 @@ var QuranValidator = class {
       }
       if (best > 0) {
         for (let j = i; j < i + best; j++) {
-          results.push({ word: words[j], isFabricated: false });
+          results.push({ word: words2[j], isFabricated: false });
         }
         i += best;
       } else {
-        results.push({ word: words[i], isFabricated: true });
+        results.push({ word: words2[i], isFabricated: true });
         i++;
       }
     }
@@ -466,6 +509,12 @@ var QuranValidator = class {
     };
   }
   // Private helper methods
+  findDaggerAlefMatch(lookupKey) {
+    const candidates = this.skeletonVerseMap.get(alefSkeleton(lookupKey)) || [];
+    return candidates.find(
+      (verse) => matchesDaggerAlefForms(lookupKey, this.daggerAlefFormsById.get(verse.id))
+    );
+  }
   findExactMatch(text) {
     return this.exactVerseMap.get(text);
   }
@@ -504,6 +553,166 @@ var QuranValidator = class {
 function createValidator(options) {
   return new QuranValidator(options);
 }
+
+// src/finder.ts
+var LETTER = /[\u0621-\u064A\u0671]/;
+var NOT_LETTERS = /[^\u0621-\u063A\u0641-\u064A]/g;
+var SEPARATOR = /(\s*(?:\.{2,}|…|۝|\*|[([{]?[0-9٠-٩]+[)\]}]?)\s*)/;
+var RECITATION_MARKS = /[\u06D6-\u06ED]/g;
+var TAG = /<quran\b[^>]*>/g;
+function spelling(word) {
+  return word.normalize("NFC").replace(/\u0627\u0653|[\u0622\u0623\u0625\u0671]/g, "\u0627").replace(/[\u0649\u06E7]/g, "\u064A").replace(/\u0624/g, "\u0648").replace(/\u0626/g, "\u064A").replace(/\u0621/g, "").replace(NOT_LETTERS, "").replace(/وو/g, "\u0648").replace(/يي/g, "\u064A");
+}
+function spellings(uthmani, simple) {
+  let forms = [""];
+  for (const part of uthmani.split("\u0670")) {
+    const next = spelling(part);
+    forms = forms[0] === "" && forms.length === 1 ? [next] : forms.flatMap((f) => [f + "\u0627" + next, f + next]);
+  }
+  if (simple) forms.push(spelling(simple));
+  return new Set(forms);
+}
+function words(text) {
+  const out = [];
+  let prefix = "";
+  for (const raw of text.split(/\s+/)) {
+    const word = spelling(raw.replace(/\u0670/g, "\u0627"));
+    if (!word) continue;
+    if (/^[وف]?يا$|^ها$/.test(word)) {
+      prefix += word;
+      continue;
+    }
+    out.push(prefix + word);
+    prefix = "";
+  }
+  if (prefix) out.push(prefix);
+  return out;
+}
+function readings(text) {
+  return [words(text), words(text.replace(/\u0670/g, ""))];
+}
+var VerseFinder = class {
+  mushaf = [];
+  byWord = /* @__PURE__ */ new Map();
+  constructor() {
+    for (const verse of quran_verses_min_default) {
+      const uthmani = verse.text.split(/\s+/).filter((w) => LETTER.test(w));
+      const simple = words(verse.textSimple);
+      uthmani.forEach((text, i) => {
+        const word = {
+          surah: verse.surah,
+          ayah: verse.ayah,
+          text,
+          spellings: spellings(text, simple.length === uthmani.length ? simple[i] : void 0)
+        };
+        for (const s of word.spellings) {
+          const places = this.byWord.get(s);
+          if (places) places.push(this.mushaf.length);
+          else this.byWord.set(s, [this.mushaf.length]);
+        }
+        this.mushaf.push(word);
+      });
+    }
+  }
+  /** The quote in the Mushaf's words, or null if any of it is not in the Quran as quoted. */
+  verifyQuote(quote, options = {}) {
+    const matches = [];
+    let text = "";
+    for (const [i, part] of quote.trim().split(SEPARATOR).entries()) {
+      if (i % 2) {
+        text += part;
+      } else if (LETTER.test(part)) {
+        const found = this.matchPiece(part, options);
+        if (!found) return null;
+        matches.push(...found);
+        text += found.map((m) => m.text).join(" \u06DD ");
+      }
+    }
+    return matches.length ? { text: text.trim(), matches } : null;
+  }
+  /**
+   * Checks everything a text presents as Quran: <quran> tags and ﴿﴾. What matches is replaced
+   * by the Mushaf's words in ﴿﴾. What doesn't keeps its words and loses the marking.
+   */
+  correctText(input, options = {}) {
+    const verified = [];
+    const unverified = [];
+    const quoted = /(?:﴿\s*)?<quran\b([^>]*)>([\s\S]*?)<\/quran>(?:\s*﴾)?|﴿([^﴿﴾]*)﴾/g;
+    const text = input.replace(quoted, (_, attributes, tagged, bracketed) => {
+      const quote = (tagged ?? bracketed ?? "").replace(/[﴿﴾]/g, "").replace(TAG, "").trim();
+      const reference = attributes?.match(/\d+:\d+(?:-\d+)?/)?.[0];
+      const result = this.verifyQuote(quote, { ...options, reference });
+      if (result) {
+        verified.push(result);
+        return `\uFD3F${result.text}\uFD3E`;
+      }
+      if (quote) unverified.push(quote);
+      return quote.replace(RECITATION_MARKS, "");
+    });
+    return { text: text.replace(/<\/?quran\b[^>]*>/g, ""), verified, unverified };
+  }
+  matchPiece(piece, options) {
+    for (const quote of readings(piece)) {
+      const whole = this.match(quote, options, piece);
+      if (whole) return [whole];
+      const [basmala, first] = [quote.slice(0, 4), quote.slice(4)];
+      if (first.length && basmala.join(" ") === "\u0628\u0633\u0645 \u0627\u0644\u0644\u0647 \u0627\u0644\u0631\u062D\u0645\u0646 \u0627\u0644\u0631\u062D\u064A\u0645") {
+        const starts = this.places(first).filter((p) => this.mushaf[p].ayah === 1 && this.startsVerse(p));
+        const opening = starts.length ? this.toMatch(starts, first.length, options, piece) : null;
+        if (opening) return [this.match(basmala, { reference: "1:1" }, piece), opening];
+      }
+    }
+    return null;
+  }
+  match(quote, options, piece) {
+    const places = this.places(quote);
+    if (places.length) return this.toMatch(places, quote.length, options, piece);
+    const joined = this.placesAfterJoiner(quote);
+    if (!joined.length) return null;
+    const match = this.toMatch(joined, quote.length, options, piece);
+    return match.settled ? { ...match, text: match.text.replace(/^[وف][\u064B-\u0652]*/, "") } : match;
+  }
+  places(quote) {
+    if (!quote.length) return [];
+    return (this.byWord.get(quote[0]) ?? []).filter(
+      (start) => quote.every((word, i) => {
+        const at = this.mushaf[start + i];
+        return at?.surah === this.mushaf[start].surah && at.spellings.has(word);
+      })
+    );
+  }
+  /** Quotes often leave out the و or ف that joins a verse to what comes before it. */
+  placesAfterJoiner(quote) {
+    if (quote.length < 2) return [];
+    return ["\u0648", "\u0641"].flatMap(
+      (joiner) => this.places([joiner + quote[0], ...quote.slice(1)]).filter((p) => this.mushaf[p].text.startsWith(joiner))
+    );
+  }
+  startsVerse(place) {
+    return place === 0 || this.mushaf[place - 1].ayah !== this.mushaf[place].ayah;
+  }
+  toMatch(places, length, { reference, surah }, piece) {
+    const ref = (p) => {
+      const { surah: s, ayah } = this.mushaf[p];
+      const last = this.mushaf[p + length - 1].ayah;
+      return `${s}:${ayah}${last === ayah ? "" : `-${last}`}`;
+    };
+    const text = (p) => {
+      const run = this.mushaf.slice(p, p + length);
+      return run.map((w, i) => (i && w.ayah !== run[i - 1].ayah ? "\u06DD " : "") + w.text).join(" ");
+    };
+    const claimed = reference?.split("-")[0];
+    const meant = places.find((p) => ref(p).split("-")[0] === claimed) ?? places.find((p) => this.mushaf[p].surah === surah);
+    const chosen = meant ?? places[0];
+    const settled = meant !== void 0 || new Set(places.map(text)).size === 1;
+    return {
+      reference: ref(chosen),
+      references: [...new Set(places.map(ref))],
+      settled,
+      text: settled ? text(chosen) : piece.trim()
+    };
+  }
+};
 
 // src/llm-integration.ts
 var QURAN_CONTEXT_PATTERNS = [
@@ -1017,6 +1226,7 @@ export {
   LLMProcessor,
   QuranValidator,
   SYSTEM_PROMPTS,
+  VerseFinder,
   calculateSimilarity,
   containsArabic,
   createLLMProcessor,

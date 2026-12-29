@@ -142,6 +142,8 @@ declare class QuranValidator {
     private surahs;
     private options;
     private normalizedVerseMap;
+    private skeletonVerseMap;
+    private daggerAlefFormsById;
     private verseById;
     private verseBySurahAyah;
     private exactVerseMap;
@@ -274,6 +276,7 @@ declare class QuranValidator {
      * ```
      */
     analyzeFabrication(text: string): FabricationAnalysis;
+    private findDaggerAlefMatch;
     private findExactMatch;
     private createResult;
     private noMatch;
@@ -296,6 +299,62 @@ declare class QuranValidator {
  * ```
  */
 declare function createValidator(options?: ValidatorOptions): QuranValidator;
+
+/** A run of consecutive Mushaf words that a quote matches word for word. */
+interface VerseMatch {
+    /** The chosen place, e.g. "2:255" or "112:1-2" */
+    reference: string;
+    /** Every place these words occur. More than one means the words alone don't say which verse was meant. */
+    references: string[];
+    /**
+     * False when the words occur in several places with different vowels and neither
+     * option says which was meant.
+     */
+    settled: boolean;
+    /** The Mushaf's own words (Uthmani script), or the quote as given when it isn't settled. */
+    text: string;
+}
+interface VerifiedQuote {
+    /** The quote in the Mushaf's words. Omissions ("...") are kept where they were. */
+    text: string;
+    matches: VerseMatch[];
+}
+interface VerifyOptions {
+    /** Claimed reference. It only picks between places where the words really occur. */
+    reference?: string;
+    /** Surah under discussion, used the same way. */
+    surah?: number;
+}
+interface CorrectedText {
+    text: string;
+    verified: VerifiedQuote[];
+    /** Text that was presented as Quran but matches no verse. It stays in the text, without Quran marking. */
+    unverified: string[];
+}
+/**
+ * Finds which verse a quote comes from by its words alone. A quote matches only if
+ * all its words follow each other in the Mushaf, so a wrong word is never accepted,
+ * and settled quotes come back in the Mushaf's own words.
+ */
+declare class VerseFinder {
+    private mushaf;
+    private byWord;
+    constructor();
+    /** The quote in the Mushaf's words, or null if any of it is not in the Quran as quoted. */
+    verifyQuote(quote: string, options?: VerifyOptions): VerifiedQuote | null;
+    /**
+     * Checks everything a text presents as Quran: <quran> tags and ﴿﴾. What matches is replaced
+     * by the Mushaf's words in ﴿﴾. What doesn't keeps its words and loses the marking.
+     */
+    correctText(input: string, options?: Pick<VerifyOptions, 'surah'>): CorrectedText;
+    private matchPiece;
+    private match;
+    private places;
+    /** Quotes often leave out the و or ف that joins a verse to what comes before it. */
+    private placesAfterJoiner;
+    private startsVerse;
+    private toMatch;
+}
 
 /**
  * LLM Integration Module
@@ -521,4 +580,4 @@ declare function findDifferences(input: string, correct: string): {
     position: number;
 }[];
 
-export { type DetectionResult, type FabricationAnalysis, LLMProcessor, type LLMProcessorOptions, type MatchType, type ProcessedOutput, type QuoteAnalysis, type QuranSurah, QuranValidator, type QuranVerse, SYSTEM_PROMPTS, type ValidationResult, type ValidatorOptions, type WordAnalysis, calculateSimilarity, containsArabic, createLLMProcessor, createValidator, extractArabicSegments, findDifferences, normalizeArabic, quickValidate, removeDiacritics };
+export { type CorrectedText, type DetectionResult, type FabricationAnalysis, LLMProcessor, type LLMProcessorOptions, type MatchType, type ProcessedOutput, type QuoteAnalysis, type QuranSurah, QuranValidator, type QuranVerse, SYSTEM_PROMPTS, type ValidationResult, type ValidatorOptions, type VerifiedQuote, type VerifyOptions, VerseFinder, type VerseMatch, type WordAnalysis, calculateSimilarity, containsArabic, createLLMProcessor, createValidator, extractArabicSegments, findDifferences, normalizeArabic, quickValidate, removeDiacritics };
