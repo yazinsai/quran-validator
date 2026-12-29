@@ -307,11 +307,11 @@ interface VerseMatch {
     /** Every place these words occur. More than one means the words alone don't say which verse was meant. */
     references: string[];
     /**
-     * False when the words occur in several places with different vowels and neither
-     * option says which was meant.
+     * False when the words occur in several places with different vowels, and neither the
+     * quote's own vowels nor the options say which was meant.
      */
     settled: boolean;
-    /** The Mushaf's own words (Uthmani script), or the quote as given when it isn't settled. */
+    /** The Mushaf's own words (Uthmani script), or the quote's letters without vowels when it isn't settled. */
     text: string;
 }
 interface VerifiedQuote {
@@ -339,6 +339,8 @@ interface CorrectedText {
 declare class VerseFinder {
     private mushaf;
     private byWord;
+    /** Words whose own first letter is و or ف, known because the Mushaf also has them with a prefix. */
+    private rooted;
     constructor();
     /** The quote in the Mushaf's words, or null if any of it is not in the Quran as quoted. */
     verifyQuote(quote: string, options?: VerifyOptions): VerifiedQuote | null;
@@ -347,12 +349,13 @@ declare class VerseFinder {
      * by the Mushaf's words in ﴿﴾. What doesn't keeps its words and loses the marking.
      */
     correctText(input: string, options?: Pick<VerifyOptions, 'surah'>): CorrectedText;
-    private matchPiece;
-    private match;
+    private findPiece;
+    private afterBasmala;
     private places;
     /** Quotes often leave out the و or ف that joins a verse to what comes before it. */
     private placesAfterJoiner;
     private startsVerse;
+    private text;
     private toMatch;
 }
 

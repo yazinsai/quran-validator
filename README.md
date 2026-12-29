@@ -168,7 +168,7 @@ finder.verifyQuote('الذين يوقنون أنهم ملاقو ربهم'); // n
 const { text, unverified } = finder.correctText(llmResponse);
 ```
 
-A match with `settled: false` occurs in several places with different vowels. Its text is returned as given.
+A match with `settled: false` occurs in several places with different vowels. Its letters are returned without vowels.
 
 ## Quick Validation
 

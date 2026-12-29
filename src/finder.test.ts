@@ -99,6 +99,28 @@ describe('VerseFinder.verifyQuote', () => {
     expect(finder.verifyQuote('بسم الله الرحمن الرحيم الله الصمد')).toBeNull();
   });
 
+  it('uses the vowels of the quote to settle which place was meant', () => {
+    expect(verse(2, 282)).toContain(finder.verifyQuote('اللَّهَ', { reference: '2:282' })!.text);
+    expect(finder.verifyQuote('اللَّهَ', { reference: '2:282' })!.matches[0].settled).toBe(true);
+    expect(finder.verifyQuote('مُنْ')!.text).toBe('من');
+  });
+
+  it('rejects links, translations, loose words around omissions, and cut words', () => {
+    for (const text of [
+      'الله (hello)',
+      '[الله](https://example.com)',
+      'إن * الله * يحب * الكافرين',
+      'إن الله ... يحب ... الكافرين',
+      'الله الصمد ... قل هو الله أحد',
+      'ضل الله',
+      'دية طعام',
+      'اتوا بسورة',
+      'بسم الله الرحمن الرحيم براءة من الله',
+    ]) {
+      expect(finder.verifyQuote(text), text).toBeNull();
+    }
+  });
+
   it('returns null for empty and non-Arabic text', () => {
     expect(finder.verifyQuote('')).toBeNull();
     expect(finder.verifyQuote('hello')).toBeNull();
@@ -124,6 +146,20 @@ describe('VerseFinder.correctText', () => {
   it('keeps the paragraphs around a tag', () => {
     const r = finder.correctText('أول\n\n<quran ref="108:1">إنا أعطيناك الكوثر</quran>\n\nثان');
     expect(r.text).toBe(`أول\n\n﴿${verse(108, 1)}﴾\n\nثان`);
+  });
+
+  it('never leaves unchecked text in ﴿﴾', () => {
+    const kawthar = `﴿${verse(108, 1)}﴾`;
+    for (const [input, expected] of [
+      ['﴿﴿كلكم راع وكلكم مسؤول عن رعيته﴾﴾', 'كلكم راع وكلكم مسؤول عن رعيته'],
+      ['﴿قال ﴿إنا أعطيناك الكوثر﴾ هنا﴾', `قال ${kawthar} هنا`],
+      ['﴿كلام\n\n﴿إنا أعطيناك الكوثر﴾', `كلام\n\n${kawthar}`],
+      ['<QURAN>**إنا أعطيناك الكوثر** (999)</QURAN>', kawthar],
+      ['<quran ref="1:1">بلا إغلاق <quran ref="108:1">إنا أعطيناك الكوثر</quran>', `بلا إغلاق ${kawthar}`],
+      ['<quran-verse>نص</quran-verse>', '<quran-verse>نص</quran-verse>'],
+    ]) {
+      expect(finder.correctText(input).text).toBe(expected);
+    }
   });
 
   it('never leaves a stray tag', () => {
