@@ -51,7 +51,7 @@ interface MushafWord {
   spellings: Set<string>;
 }
 
-const LETTER = /[\u0621-\u064A\u0671]/;
+const LETTER = /[\u0621-\u063A\u0641-\u064A\u0671]/;
 const NOT_LETTERS = /[^\u0621-\u063A\u0641-\u064A]/g;
 /** Letters no Mushaf word is written with. A quote that has them is not a clean quote. */
 const FOREIGN_LETTER = /(?![\u0621-\u064A\u0671\u06E5\u06E6])\p{L}/u;
@@ -59,7 +59,7 @@ const OMISSION = /\s*(?:\.{2,}|…)\s*/;
 const JOINER = /^[وف][\u064B-\u0652]*/;
 const BASMALA = 'بسم الله الرحمن الرحيم';
 const RECITATION_MARKS = /[\u06D6-\u06ED]/g;
-const TAG = /<\/?quran(?=[\s>])[^>]*>/gi;
+const TAG = /<\/?quran(?=[\s/>])[^<>]*>/gi;
 
 /** One spelling for the ways a word is commonly typed: إ أ آ as ا, ؤو as و, ئي as ي. */
 function spelling(word: string): string {
@@ -109,16 +109,31 @@ function readings(text: string): string[][] {
   return [words(text), words(text.replace(/\u0670/g, ''))];
 }
 
-/** A Mushaf word without its case ending. */
-const stem = (word: string) => word.replace(/[^\u0621-\u064A\u0671]+$/, '');
+const VOWEL = '[\u064B-\u0650]';
+const FIRST_VOWEL = new RegExp(`^.\u0651?(${VOWEL})`);
+const LAST_MARK = /[\u064B-\u0652]?\u0651?$/;
+
+const letters = (word: string) => word.replace(/[^\u0621-\u063A\u0641-\u064A\u0671]/g, '');
+
+/** The text without signs that only guide recitation, so that two places with the same words compare equal. */
+function plainMarks(text: string): string {
+  return text
+    .replace(/[^\u0621-\u063A\u0641-\u0651\u0670\u0671 ]/g, '')
+    .replace(/(^| )(.)\u0651/g, '$1$2')
+    .replace(/ +/g, ' ');
+}
 
 /** Whether a word's vowels, as far as they are written, are those of a Mushaf word. */
 function vowelsFit(written: string, mushaf: string): boolean {
-  const vowels = (word: string) => word.match(/[\u064B-\u0650]/g) ?? [];
-  const [given, actual] = [vowels(written), vowels(mushaf)];
-  if (/[\u064B-\u0650]\u0651?$/.test(written) && given[given.length - 1] !== actual[actual.length - 1]) return false;
+  const marks = (word: string) => plainMarks(word).match(/[\u064B-\u0651]/g) ?? [];
+  const [given, actual] = [marks(written), marks(mushaf)];
+  const [first, actualFirst] = [written.match(FIRST_VOWEL)?.[1], plainMarks(mushaf).match(FIRST_VOWEL)?.[1]];
+  if (first && actualFirst && first !== actualFirst) return false;
+  const last = written.replace(/[^\u0621-\u0652]+$/, '').match(LAST_MARK)?.[0].replace('\u0651', '');
+  const actualLast = plainMarks(mushaf).match(LAST_MARK)?.[0].replace('\u0651', '') ?? '';
+  if (last && (last === '\u0652' ? '' : last) !== actualLast) return false;
   let at = 0;
-  for (const vowel of actual) if (vowel === given[at]) at++;
+  for (const mark of actual) if (mark === given[at]) at++;
   return at === given.length;
 }
 
@@ -130,7 +145,8 @@ function vowelsFit(written: string, mushaf: string): boolean {
 export class VerseFinder {
   private mushaf: MushafWord[] = [];
   private byWord = new Map<string, number[]>();
-  /** Words whose own first letter is و or ف, known because the Mushaf also has them with a prefix. */
+  private plain = new Set<string>();
+  /** First three letters of words that start with their own و or ف: the Mushaf also has them after a prefix. */
   private rooted = new Set<string>();
 
   constructor() {
@@ -151,14 +167,15 @@ export class VerseFinder {
         }
         this.mushaf.push(word);
         const inner = text.replace(/^(?:[وف]َ|[بل]ِ|ٱلْ)/, '');
-        if (inner !== text && /^[وف]/.test(inner)) this.rooted.add(stem(inner));
+        if (inner !== text && /^[وف]/.test(inner)) this.rooted.add(letters(inner).slice(0, 3));
+        this.plain.add(plainMarks(text));
       });
     }
   }
 
   /** The quote in the Mushaf's words, or null if any of it is not in the Quran as quoted. */
   verifyQuote(quote: string, options: VerifyOptions = {}): VerifiedQuote | null {
-    if (FOREIGN_LETTER.test(quote)) return null;
+    if (FOREIGN_LETTER.test(quote) || quote.includes('ءء')) return null;
     let pieces = quote.split(OMISSION).filter((piece) => LETTER.test(piece));
     if (!pieces.length) return null;
     const matches: VerseMatch[] = [];
@@ -168,7 +185,7 @@ export class VerseFinder {
     if (!candidates[0].length) {
       const opening = this.afterBasmala(pieces[0]);
       if (!opening) return null;
-      matches.push(this.toMatch(this.findPiece(BASMALA), { reference: '1:1' }, BASMALA));
+      matches.push(this.toMatch(this.findPiece(BASMALA), { reference: '1:1' }, BASMALA).match);
       pieces = [opening.piece, ...pieces.slice(1)];
       candidates = [opening.places, ...candidates.slice(1)];
     }
@@ -176,23 +193,20 @@ export class VerseFinder {
     // Around an omission, the pieces must follow each other in one surah. One word proves nothing.
     if (pieces.length > 1) {
       if (candidates.some((places) => !places.length || places[0].length < 2)) return null;
-      const chains = candidates[0].flatMap((first) => {
-        const chain = [first];
-        for (const places of candidates.slice(1)) {
-          const last = chain[chain.length - 1];
-          const next = places.find(
-            (p) => p.start >= last.start + last.length && this.mushaf[p.start].surah === this.mushaf[last.start].surah
-          );
-          if (!next) return [];
-          chain.push(next);
-        }
-        return [chain];
-      });
-      if (!chains.length) return null;
-      candidates = pieces.map((_, i) => [...new Set(chains.map((chain) => chain[i]))]);
+      for (let i = pieces.length - 2; i >= 0; i--) {
+        candidates[i] = candidates[i].filter((place) => candidates[i + 1].some((next) => this.follows(next, place)));
+        if (!candidates[i].length) return null;
+      }
     }
 
-    const found = pieces.map((piece, i) => this.toMatch(candidates[i], options, piece));
+    const found: VerseMatch[] = [];
+    let before: Place | undefined;
+    pieces.forEach((piece, i) => {
+      const places = candidates[i].filter((place) => !before || this.follows(place, before));
+      const { place, match } = this.toMatch(places, options, piece);
+      before = place;
+      found.push(match);
+    });
     const text = [...matches.map((m) => m.text), found.map((m) => m.text).join(' ... ')].join(' ۝ ');
     return { text, matches: [...matches, ...found] };
   }
@@ -204,7 +218,7 @@ export class VerseFinder {
   correctText(input: string, options: Pick<VerifyOptions, 'surah'> = {}): CorrectedText {
     const verified: VerifiedQuote[] = [];
     const unverified: string[] = [];
-    const quoted = /(?:﴿\s*)?<quran(?=[\s>])([^>]*)>((?:(?!<quran[\s>])[\s\S])*?)<\/quran>(?:\s*﴾)?|﴿([^﴿﴾]*)﴾/gi;
+    const quoted = /(?:﴿\s*)?<quran(?=[\s>])([^<>]*)>((?:(?!<quran[\s>])[\s\S])*?)<\/quran\s*>(?:\s*﴾)?|﴿([^﴿﴾]*)﴾/gi;
     // Checked quotes are set aside, so that every bracket or tag left over can be removed.
     const checked: string[] = [];
     const rest = input.replace(/\uE000/g, '').replace(quoted, (_, attributes?: string, tagged?: string, bracketed?: string) => {
@@ -238,7 +252,7 @@ export class VerseFinder {
     const rest = written.slice(4).join(' ');
     const places = this.findPiece(rest).filter(
       ({ start, joinerLeftOut }) =>
-        !joinerLeftOut && this.mushaf[start].ayah === 1 && this.mushaf[start].surah !== 9 && this.startsVerse(start)
+        !joinerLeftOut && this.mushaf[start].ayah === 1 && ![1, 9].includes(this.mushaf[start].surah) && this.startsVerse(start)
     );
     return places.length ? { piece: rest, places } : null;
   }
@@ -258,9 +272,26 @@ export class VerseFinder {
     if (quote.length < 2) return [];
     return ['و', 'ف'].flatMap((joiner) =>
       this.places([joiner + quote[0], ...quote.slice(1)]).filter(
-        // The rest must be a word by itself: the ف of فضل and فريق is not a joiner.
-        (p) => /^[وف]َ(?:ٱ|[\u0621-\u064A][\u064B-\u0650])/.test(this.mushaf[p].text.replace(/\u0651/g, '')) && !this.rooted.has(stem(this.mushaf[p].text))
+        (p) => this.isJoiner(this.mushaf[p].text)
       )
+    );
+  }
+
+  /** Whether the و or ف that starts a Mushaf word joins it to what comes before. In فضل and فريق it doesn't. */
+  private isJoiner(word: string): boolean {
+    const rest = word.replace(/^[وف]\u064E/, '');
+    if (rest === word) return false;
+    if (this.plain.has(plainMarks(rest))) return true;
+    return (
+      /^(?:ٱ|[\u0621-\u064A][\u064B-\u0650])/.test(rest) &&
+      letters(rest).length > 2 &&
+      !this.rooted.has(letters(word).slice(0, 3))
+    );
+  }
+
+  private follows(next: Place, place: Place): boolean {
+    return (
+      next.start >= place.start + place.length && this.mushaf[next.start].surah === this.mushaf[place.start].surah
     );
   }
 
@@ -274,31 +305,43 @@ export class VerseFinder {
     return joinerLeftOut ? text.replace(JOINER, '') : text;
   }
 
-  private toMatch(places: Place[], { reference, surah }: VerifyOptions, piece: string): VerseMatch {
+  private toMatch(
+    places: Place[],
+    { reference, surah }: VerifyOptions,
+    piece: string
+  ): { place: Place; match: VerseMatch } {
     const ref = ({ start, length }: Place) => {
       const { surah: s, ayah } = this.mushaf[start];
       const last = this.mushaf[start + length - 1].ayah;
       return `${s}:${ayah}${last === ayah ? '' : `-${last}`}`;
     };
-    const written = piece.split(/\s+/).filter((w) => LETTER.test(w));
-    const sameVowels = (place: Place) => {
-      const words = this.text(place).split(/ (?:۝ )?/);
-      return words.length !== written.length || words.every((word, i) => vowelsFit(written[i], word));
-    };
-    const narrow = (from: Place[], test: (place: Place) => boolean) => {
-      const some = from.filter(test);
-      return some.length ? some : from;
-    };
+    const written = piece.normalize('NFC').split(/\s+/).filter((w) => LETTER.test(w));
+    const asWords = (place: Place) => this.text(place).normalize('NFC').split(/ (?:۝ )?/);
+    const sameMarks = (text: string[]) => plainMarks(text.join(' '));
     const claimed = reference?.split('-')[0];
-    let meant = narrow(places, sameVowels);
-    meant = narrow(meant, (p) => this.mushaf[p.start].surah === surah);
-    meant = narrow(meant, (p) => ref(p).split('-')[0] === claimed);
-    const settled = new Set(meant.map((p) => this.text(p))).size === 1;
-    return {
+    let meant = places;
+    for (const test of [
+      (p: Place) => asWords(p).join(' ') === written.join(' '),
+      (p: Place) => {
+        const words = asWords(p);
+        return words.length !== written.length || words.every((word, i) => vowelsFit(written[i], word));
+      },
+      (p: Place) => sameMarks(asWords(p)) === sameMarks(written),
+      (p: Place) => this.mushaf[p.start].surah === surah,
+      (p: Place) => ref(p).split('-')[0] === claimed,
+    ]) {
+      const some = meant.filter(test);
+      if (some.length) meant = some;
+    }
+    const settled = new Set(meant.map((p) => sameMarks(asWords(p)))).size === 1;
+    const match = {
       reference: ref(meant[0]),
       references: [...new Set(places.map(ref))],
       settled,
-      text: settled ? this.text(meant[0]) : written.map((w) => w.replace(/[^\u0621-\u063A\u0641-\u064A\u0671]/g, '')).join(' '),
+      text: settled
+        ? this.text(meant[0])
+        : written.map((w) => w.replace(/[^\u0621-\u063A\u0641-\u064A\u0670\u0671]/g, '')).join(' '),
     };
+    return { place: meant[0], match };
   }
 }

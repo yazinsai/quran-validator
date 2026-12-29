@@ -103,6 +103,19 @@ describe('VerseFinder.verifyQuote', () => {
     expect(verse(2, 282)).toContain(finder.verifyQuote('اللَّهَ', { reference: '2:282' })!.text);
     expect(finder.verifyQuote('اللَّهَ', { reference: '2:282' })!.matches[0].settled).toBe(true);
     expect(finder.verifyQuote('مُنْ')!.text).toBe('من');
+    expect(finder.verifyQuote('خَلْقَ')!.text).toBe('خَلْقَ');
+    expect(finder.verifyQuote('خَلَقَ')!.text).toBe('خَلَقَ');
+  });
+
+  it('settles places that differ only in recitation signs', () => {
+    expect(finder.verifyQuote('يا أيها الذين آمنوا')!.matches[0].settled).toBe(true);
+  });
+
+  it('resolves the pieces around an omission in order', () => {
+    const far = finder.verifyQuote('الم ذلك ... بِمَا أَنْزَلَ')!; // not أُنزِلَ in 2:4
+    expect(far.matches.map((m) => m.reference)).toEqual(['2:1-2', '2:90']);
+    const next = finder.verifyQuote('فاتقوا الله وأطيعون ... وما أسألكم عليه من أجر', { reference: '26:126' })!;
+    expect(next.matches.map((m) => m.reference)).toEqual(['26:126', '26:127']);
   });
 
   it('rejects links, translations, loose words around omissions, and cut words', () => {
@@ -115,6 +128,11 @@ describe('VerseFinder.verifyQuote', () => {
       'ضل الله',
       'دية طعام',
       'اتوا بسورة',
+      'سع كرسيه',
+      'ضلنا بعضهم',
+      'عد الله',
+      'الله ءءء',
+      'بسم الله الرحمن الرحيم بسم الله الرحمن الرحيم',
       'بسم الله الرحمن الرحيم براءة من الله',
     ]) {
       expect(finder.verifyQuote(text), text).toBeNull();

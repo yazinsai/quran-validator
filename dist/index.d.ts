@@ -339,7 +339,8 @@ interface CorrectedText {
 declare class VerseFinder {
     private mushaf;
     private byWord;
-    /** Words whose own first letter is و or ف, known because the Mushaf also has them with a prefix. */
+    private plain;
+    /** First three letters of words that start with their own و or ف: the Mushaf also has them after a prefix. */
     private rooted;
     constructor();
     /** The quote in the Mushaf's words, or null if any of it is not in the Quran as quoted. */
@@ -354,6 +355,9 @@ declare class VerseFinder {
     private places;
     /** Quotes often leave out the و or ف that joins a verse to what comes before it. */
     private placesAfterJoiner;
+    /** Whether the و or ف that starts a Mushaf word joins it to what comes before. In فضل and فريق it doesn't. */
+    private isJoiner;
+    private follows;
     private startsVerse;
     private text;
     private toMatch;
